@@ -1,6 +1,6 @@
 [![Version](https://img.shields.io/github/v/tag/ougato/cocos-plugin-preview-reload?label=version&sort=semver)](https://github.com/ougato/cocos-plugin-preview-reload/tags)
 [![License](https://img.shields.io/github/license/ougato/cocos-plugin-preview-reload)](LICENSE)
-[![Cocos Creator](https://img.shields.io/badge/Cocos_Creator-3.8.2%20%E2%80%93%203.8.8-007ACC)](#版本支持)
+[![Cocos Creator](https://img.shields.io/badge/Cocos_Creator-3.8.0%20%E2%80%93%203.8.8-007ACC)](#版本支持)
 [![Stars](https://img.shields.io/github/stars/ougato/cocos-plugin-preview-reload)](https://github.com/ougato/cocos-plugin-preview-reload/stargazers)
 [![Forks](https://img.shields.io/github/forks/ougato/cocos-plugin-preview-reload)](https://github.com/ougato/cocos-plugin-preview-reload/forks)
 [![Issues](https://img.shields.io/github/issues/ougato/cocos-plugin-preview-reload)](https://github.com/ougato/cocos-plugin-preview-reload/issues)
@@ -9,12 +9,18 @@
 
 ## 功能简介
 
-在 Cocos Creator 本机浏览器预览中，保存资源后自动同步画面。调整界面布局、替换图片或修改脚本方法时，尽量保留当前页面和运行状态，减少重复进入游戏的操作
+在 Cocos Creator 中开启本机浏览器预览后，修改场景或预制体并在编辑器中保存，浏览器会自动更新画面，无需手动刷新页面或重新启动预览
+
+例如，游戏运行到背包界面时，在编辑器中调整按钮位置或修改文字，保存后就能在当前界面看到效果，无需重新进入游戏
+
+插件也支持图片、JSON 和部分脚本方法的热更新。需要重新初始化时，浏览器会自动刷新页面，未保存的进度可能丢失
 
 ## 支持范围
 
 ### 版本支持
 
+- 3.8.0
+- 3.8.1
 - 3.8.2
 - 3.8.3
 - 3.8.4

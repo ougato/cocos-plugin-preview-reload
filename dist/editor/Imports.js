@@ -133,7 +133,10 @@ class Imports {
             }
         }
         return {
-            sourceStamp: { size: before.size, mtimeMs: before.mtimeMs },
+            sourceStamp: {
+                size: before.size,
+                mtimeMs: before.mtimeMs,
+            },
             signature: [change.path, hash || before.mtimeMs, meta].join("|"),
             change: hash ? { ...change, hash: hash } : change,
         };

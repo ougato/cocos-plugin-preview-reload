@@ -2,6 +2,16 @@ import { WebDefine } from "./WebDefine.js";
 const sessions = new WeakMap();
 export default class PatchAssets {
     /**
+     * 校验导入数据的对象结构，字段由各资源类型单独核对
+     * @param {unknown} value 解析后的数据
+     * @returns {value is Record<string, unknown>} 是否为非数组对象
+     */
+    static isRecord(value) {
+        return typeof value === "object"
+            && value !== null
+            && !Array.isArray(value);
+    }
+    /**
      * 获取预制体信息，Creator 3.8.0 尚未公开对应的访问器
      * @param {RuntimeObject} node 待检查节点
      * @returns {RuntimeObject | undefined} 节点所属的预制体信息
@@ -299,17 +309,29 @@ export default class PatchAssets {
             return null;
         }
         const rows = JSON.parse(new TextDecoder().decode(source.bytes));
-        if (!Array.isArray(rows) || rows[0]?.__type__ !== (scene ? "cc.SceneAsset" : "cc.Prefab")) {
+        if (!Array.isArray(rows)
+            || !PatchAssets.isRecord(rows[0])
+            || rows[0].__type__ !== (scene ? "cc.SceneAsset" : "cc.Prefab")) {
             return null;
         }
         let globals;
         if (scene) {
-            const root = rows[rows[0].scene.__id__];
-            if (root.__type__ !== "cc.Scene") {
+            const reference = rows[0].scene;
+            if (!PatchAssets.isRecord(reference)
+                || typeof reference.__id__ !== "number"
+                || !Number.isSafeInteger(reference.__id__)) {
+                return null;
+            }
+            const root = rows[reference.__id__];
+            if (!PatchAssets.isRecord(root) || root.__type__ !== "cc.Scene") {
+                return null;
+            }
+            const offset = PatchAssets.isRecord(root._globals) ? root._globals.__id__ : undefined;
+            if (offset !== undefined && typeof offset !== "number") {
                 return null;
             }
             root.__type__ = "cc.Node";
-            globals = JSON.stringify([root.autoReleaseAssets, rows.slice(root._globals?.__id__ ?? rows.length)], (key, value) => (key === "__id__" ? 0 : value));
+            globals = JSON.stringify([root.autoReleaseAssets, rows.slice(offset ?? rows.length)], (key, value) => (key === "__id__" ? 0 : value));
         }
         const details = new cc.deserialize.Details();
         const asset = cc.deserialize(rows, details, {
@@ -350,7 +372,13 @@ export default class PatchAssets {
         else if (!scene) {
             asset.onLoaded();
         }
-        return { node: scene ? asset.scene : asset.data, ids: ids, dependencies: dependencies, globals: globals, asset: asset };
+        return {
+            node: scene ? asset.scene : asset.data,
+            ids: ids,
+            dependencies: dependencies,
+            globals: globals,
+            asset: asset,
+        };
     }
     /**
      * 校验引用计数并准备延后提交的依赖调整
@@ -386,7 +414,10 @@ export default class PatchAssets {
             }
             updates.push([asset, count]);
         }
-        return () => {
+        /**
+         * 应用已校验的引用差额并替换依赖表
+         */
+        function commitDependencies() {
             for (const [asset, count] of updates) {
                 for (let i = 0; i < count; i++) {
                     asset.addRef();
@@ -399,6 +430,7 @@ export default class PatchAssets {
             for (const id of ids) {
                 table.push(id);
             }
-        };
+        }
+        return commitDependencies;
     }
 }

@@ -23,7 +23,11 @@ function requests(message, settled, overflow) {
     function start(key, run) {
         const task = { event: run.event };
         active.set(key, task);
-        const finish = (callback) => {
+        /**
+         * 释放请求名额，仅在没有后续查询时提交当前结果
+         * @param {() => void} callback 成功或失败时执行的回调
+         */
+        function finish(callback) {
             const observed = tails.delete(task);
             if (!observed && active.get(key) !== task) {
                 return;
@@ -50,7 +54,7 @@ function requests(message, settled, overflow) {
                 && !waiting.size) {
                 settled();
             }
-        };
+        }
         task.timer = setTimeout(() => finish(run.failed), run.timeout);
         Promise.resolve()
             .then(() => !stopped && message.request(...run.args))
@@ -150,7 +154,9 @@ function requests(message, settled, overflow) {
          * @returns {boolean} 是否仍有待处理的操作
          */
         get busy() {
-            return active.size > 0 || tails.size > 0 || waiting.size > 0;
+            return active.size > 0
+                || tails.size > 0
+                || waiting.size > 0;
         },
     };
 }

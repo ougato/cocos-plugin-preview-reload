@@ -23,7 +23,8 @@ export default class Audio {
          * @returns {number} 音频时长，单位秒
          */
         function getDuration(...args) {
-            if (this.uuid && (incomplete || ids.has(this.uuid))) {
+            if (this.uuid
+                && (incomplete || ids.has(this.uuid))) {
                 const seconds = this._nativeAsset?.duration;
                 if (Number.isFinite(seconds) && seconds > 0) {
                     return seconds;

@@ -55,8 +55,6 @@ var ReloadDefine;
     ReloadDefine.RESTORE_TIMEOUT_MS = 30000;
     // 允许的本机回环地址
     ReloadDefine.LOOPBACK = new Set(["::1", "127.0.0.1", "::ffff:127.0.0.1"]);
-    // 等待导入完成的采样间隔，单位毫秒
-    ReloadDefine.SAMPLE_DELAYS = [0, 15, 20, 25, 35, 45, 55, 65, 75, 85, 90, 180, 400, 800, 1600, 3000, 4500];
     // 可用导入摘要校验的资源扩展名
     ReloadDefine.IN_PLACE = /\.(prefab|scene|json|txt|xml|csv|yaml|md|png|jpe?g|webp|bmp)$/i;
     // 图片资源扩展名
@@ -71,6 +69,10 @@ var ReloadDefine;
     ReloadDefine.UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
     // 校验整组浏览器文件的生成记录
     ReloadDefine.GENERATION_FILE = ".generated.sha256";
+    // 等待导入完成的采样间隔，单位毫秒
+    ReloadDefine.SAMPLE_DELAYS = [
+        0, 15, 20, 25, 35, 45, 55, 65, 75, 85, 90, 180, 400, 800, 1600, 3000, 4500,
+    ];
     // 引入整组摘要前的已知生成文件，入口忽略进程与会话标识
     ReloadDefine.GENERATED_HASHES = {
         // 旧版场景更新

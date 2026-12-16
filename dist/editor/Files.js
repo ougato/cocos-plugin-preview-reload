@@ -35,13 +35,34 @@ function watchFiles(root, fallback, invalidate, settled, onScript) {
         changes.delete(file);
         return change;
     }
+    /**
+     * 延迟采样文件，异常时释放当前记录并通知队列重建
+     * @param {string} file 资源路径
+     * @param {DiskEvent} change 仍待确认的文件事件
+     * @param {number} delay 采样延迟，单位毫秒
+     * @param {string} prior 上次采样的文件状态
+     */
+    function scheduleSample(file, change, delay, prior) {
+        change.timer = setTimeout(() => {
+            confirm(file, change, prior).catch((error) => {
+                if (stopped) {
+                    return;
+                }
+                if (changes.get(file) === change) {
+                    take(file);
+                }
+                console.warn("[preview-reload] 文件采样失败", error);
+                invalidate();
+            });
+        }, delay);
+    }
     // 外部工具可能分块写入或用临时文件替换。两次确认文件稳定才请求单资源导入
     /**
      * 两次确认大小与修改时间后再请求导入
      * @param {string} file 文件路径
      * @param {DiskEvent} change 本次资源变更
      * @param {string} prior 上次采样的文件状态
-     * @returns {Promise<void>} 处理结束时完成，未处理的异常使任务拒绝
+     * @returns {Promise<void>} 采样完成或任务过期时结束，补偿回调异常时拒绝
      */
     async function confirm(file, change, prior) {
         if (changes.get(file) !== change) {
@@ -70,7 +91,7 @@ function watchFiles(root, fallback, invalidate, settled, onScript) {
         }
         const state = stat ? stat.size + ":" + stat.mtimeMs : "missing";
         if (state !== prior) {
-            change.timer = setTimeout(() => confirm(file, change, state), ReloadDefine_js_1.ReloadDefine.VERIFY_MS);
+            scheduleSample(file, change, ReloadDefine_js_1.ReloadDefine.VERIFY_MS, state);
         }
         else {
             take(file);
@@ -111,8 +132,11 @@ function watchFiles(root, fallback, invalidate, settled, onScript) {
         else {
             change.source = true;
         }
-        const early = change.source && !change.meta && !change.renamed && ReloadDefine_js_1.ReloadDefine.IN_PLACE.test(file);
-        change.timer = setTimeout(() => confirm(file, change), early ? ReloadDefine_js_1.ReloadDefine.FIRST_SAMPLE_MS : ReloadDefine_js_1.ReloadDefine.FALLBACK_MS);
+        const early = change.source
+            && !change.meta
+            && !change.renamed
+            && ReloadDefine_js_1.ReloadDefine.IN_PLACE.test(file);
+        scheduleSample(file, change, early ? ReloadDefine_js_1.ReloadDefine.FIRST_SAMPLE_MS : ReloadDefine_js_1.ReloadDefine.FALLBACK_MS);
         changes.set(file, change);
         if (ReloadDefine_js_1.ReloadDefine.SCRIPT.test(file)) {
             onScript?.();

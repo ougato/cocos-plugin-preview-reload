@@ -8,7 +8,7 @@ export default class MediaImage {
      * @param {RuntimeObject} image 目标图片
      * @param {string} ext 资源扩展名
      * @param {Valid} valid 资源是否仍有效
-     * @returns {Promise<boolean>} 处理完成后返回是否成功，异步读取失败时拒绝
+     * @returns {Promise<boolean>} 完成后返回是否已更新纹理，读取或解码失败时拒绝
      */
     static async replaceImage(cc, change, image, ext, valid) {
         if (!cc.Texture2D
@@ -42,7 +42,12 @@ export default class MediaImage {
         const textures = new Set();
         const packed = new Set();
         let conflict = false;
-        cache.forEach((entry, key) => {
+        /**
+         * 收集关联纹理与已合图的精灵帧，记录缓存冲突
+         * @param {RuntimeObject} entry 当前缓存资源
+         * @param {string} key 缓存资源标识
+         */
+        function collectTexture(entry, key) {
             if (entry instanceof cc.Texture2D) {
                 if (entry.image === image) {
                     textures.add(entry);
@@ -65,7 +70,8 @@ export default class MediaImage {
                     }
                 }
             }
-        });
+        }
+        cache.forEach(collectTexture);
         if (conflict || !textures.size) {
             return false;
         }
@@ -100,27 +106,35 @@ export default class MediaImage {
      * @param {Engine} cc 预览引擎
      * @param {RuntimeObject} frame 精灵帧
      * @param {string} id 资源标识
-     * @returns {Promise<boolean>} 处理完成后返回是否成功，异步读取失败时拒绝
+     * @returns {Promise<boolean>} 核对后返回几何信息是否一致，读取或解析失败时拒绝
      */
     static async matchesFrame(cc, frame, id) {
         const { bytes } = await PatchAssets.readImport(cc, id);
         const data = JSON.parse(new TextDecoder().decode(bytes));
-        if (data?.__type__ !== "cc.SpriteFrame" || !data.content) {
+        if (!PatchAssets.isRecord(data)
+            || data.__type__ !== "cc.SpriteFrame"
+            || !PatchAssets.isRecord(data.content)) {
             return false;
         }
         const { rect, offset, originalSize, rotated, capInsets } = data.content;
+        if (!PatchAssets.isRecord(rect)
+            || !PatchAssets.isRecord(offset)
+            || !PatchAssets.isRecord(originalSize)
+            || !Array.isArray(capInsets)) {
+            return false;
+        }
         const x = frame.original?._x ?? frame.rect.x;
         const y = frame.original?._y ?? frame.rect.y;
-        return (rect?.x === x &&
+        return (rect.x === x &&
             rect.y === y &&
             rect.width === frame.rect.width &&
             rect.height === frame.rect.height &&
-            offset?.x === frame.offset.x &&
+            offset.x === frame.offset.x &&
             offset.y === frame.offset.y &&
-            originalSize?.width === frame.originalSize.width &&
+            originalSize.width === frame.originalSize.width &&
             originalSize.height === frame.originalSize.height &&
             rotated === frame.rotated &&
-            capInsets?.length === 4 &&
+            capInsets.length === 4 &&
             capInsets[0] === frame.insetLeft &&
             capInsets[1] === frame.insetTop &&
             capInsets[2] === frame.insetRight &&
@@ -177,7 +191,10 @@ export default class MediaImage {
                     }
                     packed.delete(frame);
                 }
-                writes.push(() => {
+                /**
+                 * 提交当前图集槽位及其边缘像素
+                 */
+                function writeSlot() {
                     if (pad) {
                         // 与 Creator 的小图边缘扩展一致，避免双线性采样混入旧颜色
                         if (image.width <= WebDefine.ATLAS_THRESHOLD || image.height <= WebDefine.ATLAS_THRESHOLD) {
@@ -192,7 +209,8 @@ export default class MediaImage {
                         target.drawTextureAt(image, x, y + 1);
                     }
                     target.drawTextureAt(image, x, y);
-                });
+                }
+                writes.push(writeSlot);
             }
         }
         return packed.size ? null : writes;

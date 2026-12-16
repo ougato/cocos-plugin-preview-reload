@@ -31,7 +31,7 @@ export default class Verify {
      * @param {Engine | undefined} cc 预览引擎
      * @param {Cursor} cursor 已确认的版本游标
      * @param {PendingReload} pending 待验证的刷新记录
-     * @returns {Promise<void>} 处理结束时完成，未处理的异常使任务拒绝
+     * @returns {Promise<void>} 全部摘要匹配后完成，场景未就绪或版本校验失败时拒绝
      */
     static async verify(cc, cursor, pending) {
         if (!cc) {
@@ -47,7 +47,7 @@ export default class Verify {
         const queue = pending.changes.filter((change) => !!change.hash);
         /**
          * 并发核验刷新后的脚本和资源内容
-         * @returns {Promise<void>} 处理结束时完成，未处理的异常使任务拒绝
+         * @returns {Promise<void>} 队列耗尽后完成，读取失败或摘要不匹配时拒绝
          */
         async function check() {
             while (queue.length) {

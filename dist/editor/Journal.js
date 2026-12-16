@@ -137,12 +137,19 @@ function createJournal() {
             return reply(res, 400, {});
         }
         const base = params.get("epoch");
-        const respond = () => {
+        /**
+         * 按请求游标返回最新变更，历史不足时通知页面重建
+         */
+        function respond() {
             if (closed) {
                 return reply(res, 410, {});
             }
-            const reset = base !== epoch || since < floor || since > version;
-            const changes = reset || since === version ? [] : [...latest.values()].filter((entry) => entry.version > since);
+            const reset = base !== epoch
+                || since < floor
+                || since > version;
+            const changes = reset || since === version
+                ? []
+                : [...latest.values()].filter((entry) => entry.version > since);
             reply(res, 200, {
                 epoch: epoch,
                 version: version,
@@ -150,7 +157,7 @@ function createJournal() {
                 reset: reset,
                 scriptState: scriptState,
             });
-        };
+        }
         const known = params.get("scriptState");
         const subscribed = known === "ready" /* ScriptState.READY */
             || known === "busy" /* ScriptState.BUSY */

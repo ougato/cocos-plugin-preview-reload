@@ -6,7 +6,13 @@ import Audio from "./Audio.js";
 const query = new URL(import.meta.url).searchParams;
 const cursor = { epoch: query.get("epoch") ?? "", version: Number(query.get("since")) };
 const key = "preview-reload:" + location.pathname;
-const report = (message) => console.warn("[preview-reload]", message);
+/**
+ * 在独立预览页提示刷新原因或恢复失败
+ * @param {string} message 诊断信息
+ */
+function report(message) {
+    console.warn("[preview-reload]", message);
+}
 class Preview {
     /**
      * 读取当前标签页缓存，隐私模式下允许降级
@@ -47,7 +53,7 @@ class Preview {
                 pending = record;
             }
             for (const item of pending?.changes || []) {
-                if (/\.(wav|ogg|mp3|m4a|aac|flac)$/i.test(item.path)) {
+                if (WebDefine.AUDIO.test(item.path)) {
                     this._audioChanges.add(item.uuid);
                 }
             }
@@ -63,18 +69,23 @@ class Preview {
                 report("浏览器未提供可写的会话存储");
             }
         }
-        this._ready = this.engine(() => ticket === this._generation && !this._isStopped, pending?.incomplete === true).catch((error) => {
+        const alive = () => ticket === this._generation && !this._isStopped;
+        this._ready = this.engine(alive, pending?.incomplete === true).catch((error) => {
             report(String(error));
             return undefined;
         });
         // 正常启动不加网络请求。只有尚未创建场景的慢启动才检测 Creator 首轮编译的空映射
         this._startup = new AbortController();
         const { signal } = this._startup;
-        this._startupTimer = setTimeout(async () => {
-            if (signal.aborted || window.cc?.director?.getScene()) {
-                return;
-            }
+        /**
+         * 复查首轮编译，避免场景已就绪或会话结束后重新导航
+         * @returns {Promise<void>} 检查或恢复结束后完成，检查失败时提示原因
+         */
+        const recoverStartup = async () => {
             try {
+                if (signal.aborted || window.cc?.director?.getScene()) {
+                    return;
+                }
                 const { default: Startup } = await import("./Startup.js");
                 await Startup.recoverStartup(window, signal, () => {
                     if (!Sync.markReload(key + ":startup", cursor, this._storage, history)) {
@@ -90,16 +101,23 @@ class Preview {
                     report(error instanceof Error ? error.message : String(error));
                 }
             }
-        }, WebDefine.RESTORE_MS);
+        };
+        this._startupTimer = setTimeout(recoverStartup, WebDefine.RESTORE_MS);
         this._ready.then((cc) => {
             if (cc && !signal.aborted) {
                 clearTimeout(this._startupTimer);
             }
         });
-        // 新保存可能先于校验请求返回。串行复核已提交版本，未应用的内容交给同步队列
         let checking = false;
+        /**
+         * 串行确认刷新记录，核验时有新保存则继续复查
+         * @returns {Promise<void>} 本轮核验或跳过时完成，失败时保留记录并提示
+         */
         const confirm = async () => {
-            if (checking || !pending || !original || signal.aborted) {
+            if (checking
+                || !pending
+                || !original
+                || signal.aborted) {
                 return;
             }
             checking = true;
@@ -213,7 +231,7 @@ class Preview {
      * 按资源类型选择局部更新方式
      * @param {Change} change 本次资源变更
      * @param {Valid} current 任务是否仍为最新
-     * @returns {Promise<boolean>} 处理完成后返回是否成功，异步读取失败时拒绝
+     * @returns {Promise<boolean>} 完成后返回是否已热加载，读取或应用失败时拒绝
      */
     async apply(change, current) {
         const cc = await this._ready;
@@ -290,7 +308,7 @@ class Preview {
      * @param {PendingReload} pending 待验证的刷新记录
      * @param {string} original 存储中的原始内容
      * @param {AbortSignal} signal 当前页面会话的取消信号
-     * @returns {Promise<boolean>} 是否已完成当前版本核验
+     * @returns {Promise<boolean>} 核验后返回是否可移除刷新记录，版本不一致或读取失败时拒绝
      */
     async checkReload(pending, original, signal) {
         const sessionReady = this._ready;

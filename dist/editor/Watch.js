@@ -77,7 +77,13 @@ function isInfo(value) {
 function limiter() {
     const waiting = [];
     let active = 0;
-    return async (read, signal) => {
+    /**
+     * 取得读取名额后再检查取消信号，结束时交给下一个等待者
+     * @param {() => Promise<Verified | undefined>} read 读取并核验导入结果
+     * @param {ReadSignal} signal 当前任务的取消信号
+     * @returns {Promise<Verified | undefined>} 读取完成后返回核验结果，取消或读取失败时拒绝
+     */
+    async function acquire(read, signal) {
         if (active >= ReloadDefine_js_1.ReloadDefine.MAX_READS) {
             await new Promise((resolve) => waiting.push(resolve));
         }
@@ -96,7 +102,8 @@ function limiter() {
                 active--;
             }
         }
-    };
+    }
+    return acquire;
 }
 /**
  * 注册资源与编译监听并返回清理方法
@@ -206,7 +213,10 @@ function watch(message, publish, root = Editor.Project.path, notify) {
         if (rechecks.size >= ReloadDefine_js_1.ReloadDefine.MAX_PENDING) {
             return;
         }
-        const timer = setTimeout(() => {
+        /**
+         * 仅在本次计时仍有效时重新排队
+         */
+        function retry() {
             if (disposed || rechecks.get(uuid) !== timer) {
                 return;
             }
@@ -219,7 +229,8 @@ function watch(message, publish, root = Editor.Project.path, notify) {
             pending.set(uuid, job);
             updateState();
             schedule();
-        }, ReloadDefine_js_1.ReloadDefine.RECHECK_MS);
+        }
+        const timer = setTimeout(retry, ReloadDefine_js_1.ReloadDefine.RECHECK_MS);
         rechecks.set(uuid, timer);
     }
     /**
@@ -263,7 +274,7 @@ function watch(message, publish, root = Editor.Project.path, notify) {
      * 核对导入结果，仅发布当前任务的新版本
      * @param {Job} job 本轮校验任务
      * @param {CompileCache} cache 当前批次的读取缓存
-     * @returns {Promise<void>} 处理结束时完成，未处理的异常使任务拒绝
+     * @returns {Promise<void>} 发布或跳过本次变更后完成，意外错误交由队列触发重建
      */
     async function verify(job, cache) {
         const { signal } = job.controller;
@@ -303,7 +314,8 @@ function watch(message, publish, root = Editor.Project.path, notify) {
         failures.delete(change.uuid);
         waitingScripts.delete(change.uuid);
         cancelRecheck(change.uuid);
-        if (previous.get(change.uuid) === signature && !(change.meta && change.script)) {
+        if (previous.get(change.uuid) === signature
+            && !(change.meta && change.script)) {
             return;
         }
         const baseline = job.result.baseline && !previous.has(change.uuid);
@@ -368,7 +380,10 @@ function watch(message, publish, root = Editor.Project.path, notify) {
         }
         // 编译只阻塞脚本与全量重建。新批次随时进入同一受限队列
         const compiling = compilingUntil > Date.now();
-        const caches = limits.map((limit) => ({ started: started, limit: limit }));
+        const caches = limits.map((limit) => ({
+            started: started,
+            limit: limit,
+        }));
         for (const [uuid, job] of pending) {
             const script = ReloadDefine_js_1.ReloadDefine.SCRIPT.test(job.data.path);
             if (script && compiling) {
@@ -535,23 +550,29 @@ function watch(message, publish, root = Editor.Project.path, notify) {
      */
     function refresh(file, event) {
         const url = "db://" + file;
-        // Creator 失焦时外部文件可能一直未导入。仅刷新缺失通知的单个资源
-        queries.query("refresh:" + url, ["asset-db", "refresh-asset", url], () => {
-            queries.query(url, ["asset-db", "query-asset-info", url], (info) => {
-                if (!info || isInfo(info)) {
-                    for (const [uuid, path] of failures) {
-                        if (path === file && (!isInfo(info) || uuid !== info.uuid)) {
-                            failures.delete(uuid);
-                        }
+        /**
+         * 清除同路径旧任务并提交当前资源信息
+         * @param {unknown} info 编辑器返回的资源信息
+         */
+        function acceptInfo(info) {
+            const current = isInfo(info) ? info : undefined;
+            if (!info || current) {
+                for (const [uuid, path] of failures) {
+                    if (path === file && uuid !== current?.uuid) {
+                        failures.delete(uuid);
                     }
                 }
-                if (isInfo(info)) {
-                    add(info.uuid, info, event);
-                }
-                else {
-                    invalidate();
-                }
-            }, invalidate);
+            }
+            if (current) {
+                add(current.uuid, current, event);
+            }
+            else {
+                invalidate();
+            }
+        }
+        // Creator 失焦时外部文件可能一直未导入。仅刷新缺失通知的单个资源
+        queries.query("refresh:" + url, ["asset-db", "refresh-asset", url], () => {
+            queries.query(url, ["asset-db", "query-asset-info", url], acceptInfo, invalidate);
         }, overflow, event);
     }
     /**
@@ -591,6 +612,43 @@ function watch(message, publish, root = Editor.Project.path, notify) {
         }
         listeners.clear();
     }
+    /**
+     * 编译完成后重新检查延迟脚本并恢复资源队列
+     */
+    function compiled() {
+        if (disposed) {
+            return;
+        }
+        compilingUntil = 0;
+        clearTimeout(compileTimer);
+        if (deferred.size) {
+            indexing++;
+            Script_js_1.default.indexed(root, [...deferred.values()]).then((changes) => {
+                for (const change of changes) {
+                    if (deferred.get(change.uuid) === change) {
+                        add(change.uuid, {
+                            url: "db://" + change.path,
+                        });
+                    }
+                }
+            }, () => {
+                // 编译索引写入中，保留记录等下一轮编译结束再查
+            }).finally(() => {
+                indexing--;
+                if (!disposed) {
+                    resume();
+                }
+            });
+        }
+        for (const { uuid, path } of [...waitingScripts.values()]) {
+            add(uuid, {
+                url: "db://" + path,
+            });
+        }
+        clearTimeout(timer);
+        timer = undefined;
+        resume();
+    }
     try {
         listen("asset-db:asset-change", changed);
         listen("asset-db:asset-add", changed);
@@ -606,35 +664,7 @@ function watch(message, publish, root = Editor.Project.path, notify) {
                 updateState();
             }
         });
-        listen("programming:pack-build-end", () => {
-            compilingUntil = 0;
-            clearTimeout(compileTimer);
-            if (deferred.size) {
-                indexing++;
-                Script_js_1.default.indexed(root, [...deferred.values()]).then((changes) => {
-                    for (const change of changes) {
-                        if (deferred.get(change.uuid) === change) {
-                            add(change.uuid, {
-                                url: "db://" + change.path,
-                            });
-                        }
-                    }
-                }, () => {
-                    // 编译索引写入中，保留记录等下一轮编译结束再查
-                }).finally(() => {
-                    indexing--;
-                    resume();
-                });
-            }
-            for (const { uuid, path } of [...waitingScripts.values()]) {
-                add(uuid, {
-                    url: "db://" + path,
-                });
-            }
-            clearTimeout(timer);
-            timer = undefined;
-            resume();
-        });
+        listen("programming:pack-build-end", compiled);
     }
     catch (error) {
         stop();

@@ -7,7 +7,7 @@ export default class Patch {
      * @param {Engine} cc 预览引擎
      * @param {Change} change 本次资源变更
      * @param {Valid} current 任务是否仍为最新
-     * @returns {Promise<boolean>} 处理完成后返回是否成功，异步读取失败时拒绝
+     * @returns {Promise<boolean>} 完成后返回是否已同步场景或预制体，资源读取或应用异常时拒绝
      */
     static async patch(cc, change, current) {
         const { uuid, hash } = change;
@@ -119,7 +119,9 @@ export default class Patch {
         }
         // 等待另一份模板或收集实例时，缓存可能已释放或换成同 UUID 的新对象
         for (const [id, dependency] of next.dependencies) {
-            if (manager.assets.get(id) !== dependency || dependency.isDefault || !cc.isValid(dependency, true)) {
+            if (manager.assets.get(id) !== dependency
+                || dependency.isDefault
+                || !cc.isValid(dependency, true)) {
                 return false;
             }
         }
@@ -260,10 +262,10 @@ export default class Patch {
             !!component.armatureName);
     }
     /**
-     * 检查
+     * 检查 Spine 资源、挂点及缓存模式
      * @param {Engine} cc 预览引擎
      * @param {RuntimeObject} component 目标组件
-     * @returns {boolean}
+     * @returns {boolean} 是否为已配置资源且无挂点的实时 Spine 组件
      */
     static spine(cc, component) {
         return (component.constructor === cc.sp?.Skeleton &&
@@ -329,7 +331,10 @@ export default class Patch {
                 && !data.findAnimation(fresh.defaultAnimation))) {
             return false;
         }
-        plan.push(() => {
+        /**
+         * 在整批校验完成后切换皮肤、动作和循环状态
+         */
+        function applySpine() {
             if (skin) {
                 target.defaultSkin = fresh.defaultSkin;
             }
@@ -353,7 +358,8 @@ export default class Patch {
             else if (repeat && target.animation) {
                 target.setAnimation(0, target.animation, target.loop);
             }
-        });
+        }
+        plan.push(applySpine);
         return true;
     }
     /**
@@ -502,7 +508,9 @@ export default class Patch {
         const keys = [...updated.keys()];
         const oldKeys = [...previous.keys()];
         const reorder = keys.some((id, i) => id !== oldKeys[i]);
-        const componentChange = components.size > 0 || retained.length !== from.size || retained.length !== to.size;
+        const componentChange = components.size > 0
+            || retained.length !== from.size
+            || retained.length !== to.size;
         let changed = fields.length > 0 || componentChange || reorder || previous.size !== updated.size;
         for (const [id, child] of previous) {
             const replacement = updated.get(id);
@@ -779,7 +787,10 @@ export default class Patch {
             });
         }
         if (delta.reorder) {
-            plan.push(() => {
+            /**
+             * 仅重排模板节点，保留运行时新增节点的位置
+             */
+            const reorder = () => {
                 let cursor = 0;
                 const sorted = live.children.map((child) => existing.get(Patch.identity(child)) === child ? existing.get(keys[cursor++]) : child);
                 if (cursor !== keys.length) {
@@ -790,7 +801,8 @@ export default class Patch {
                         child.setSiblingIndex(i);
                     }
                 });
-            });
+            };
+            plan.push(reorder);
         }
         return true;
     }

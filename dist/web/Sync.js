@@ -6,23 +6,11 @@ export default class Sync {
      * @returns {value is PendingReload} 是否为有效的待验证记录
      */
     static isPending(value) {
-        return Sync.isEnvelope(value) && value.changes.every((item) => {
-            return typeof item === "object"
-                && item !== null
-                && "uuid" in item
-                && typeof item.uuid === "string"
-                && !!item.uuid
-                && "path" in item
-                && typeof item.path === "string"
-                && !!item.path
-                && "version" in item
-                && typeof item.version === "number"
-                && Number.isSafeInteger(item.version)
-                && item.version >= 0
-                && item.version <= value.version
-                && (!("meta" in item) || typeof item.meta === "boolean")
-                && ["hash", "script", "format", "facade"].every((key) => !(key in item) || typeof Reflect.get(item, key) === "string");
-        });
+        if (!Sync.isEnvelope(value)
+            || ("incomplete" in value && typeof value.incomplete !== "boolean")) {
+            return false;
+        }
+        return value.changes.every((item) => Sync.isChange(item, value.version));
     }
     // 单页只挂一个长轮询。应用和接收分离，新版本到达时使旧任务的提交条件失效
     /**
@@ -48,11 +36,12 @@ export default class Sync {
         let busy = false;
         let request;
         let wake;
+        let cancelUpdate;
         let failures = 0;
         /**
          * 等待重新连接或提前唤醒
          * @param {number} ms 等待时长，单位毫秒
-         * @returns {Promise<void>} 处理结束时完成，未处理的异常使任务拒绝
+         * @returns {Promise<void>} 重连等待结束或被提前唤醒时完成
          */
         function wait(ms) {
             return new Promise((resolve) => {
@@ -80,6 +69,7 @@ export default class Sync {
             deferred.clear();
             request?.abort();
             wake?.();
+            cancelUpdate?.();
             pending.clear();
             dispose();
         }
@@ -138,7 +128,7 @@ export default class Sync {
         }
         /**
          * 逐条提交仍有效的资源变更
-         * @returns {Promise<void>} 处理结束时完成，未处理的异常使任务拒绝
+         * @returns {Promise<void>} 队列清空、停止或转入刷新流程后完成，恢复回调抛错时拒绝
          */
         async function drain() {
             if (busy || stopped) {
@@ -162,14 +152,21 @@ export default class Sync {
                     }
                     // 只撤销同一资源的过期请求。无关资源的晚到通知不能使已成功的修改重放
                     let expired = false;
-                    const current = () => !stopped && !reset && !expired && pending.get(next.uuid) === next;
+                    const current = () => !stopped
+                        && !reset
+                        && !expired
+                        && pending.get(next.uuid) === next;
                     let applied;
                     for (let attempt = 0; attempt < WebDefine.UPDATE_ATTEMPTS && current(); attempt++) {
                         let timer;
                         try {
                             applied = await Promise.race([
                                 apply(next, current),
-                                new Promise((_, reject) => {
+                                new Promise((resolve, reject) => {
+                                    if (stopped) {
+                                        return resolve(false);
+                                    }
+                                    cancelUpdate = () => resolve(false);
                                     timer = setTimeout(() => {
                                         expired = true;
                                         reject(new Error("更新超时"));
@@ -192,10 +189,15 @@ export default class Sync {
                                 }
                                 return restart(next.path + " " + (error instanceof Error ? error.message : String(error)));
                             }
-                            await new Promise((resolve) => setTimeout(resolve, WebDefine.UPDATE_BACKOFF_MS * (attempt + 1)));
+                            clearTimeout(timer);
+                            await new Promise((resolve) => {
+                                cancelUpdate = resolve;
+                                timer = setTimeout(resolve, WebDefine.UPDATE_BACKOFF_MS * (attempt + 1));
+                            });
                         }
                         finally {
                             clearTimeout(timer);
+                            cancelUpdate = undefined;
                         }
                     }
                     if (!current()) {
@@ -313,7 +315,7 @@ export default class Sync {
         }
         /**
          * 保持单个长轮询并在连接失败时退避
-         * @returns {Promise<void>} 处理结束时完成，未处理的异常使任务拒绝
+         * @returns {Promise<void>} 会话停止后完成，网络失败时退避重试，异常处理回调抛错时拒绝
          */
         async function listen() {
             while (!stopped) {
@@ -322,7 +324,10 @@ export default class Sync {
                 try {
                     const checking = probe;
                     const before = target;
-                    const known = deferred.size || rebuild || state !== "ready" /* ScriptState.READY */ ? state : undefined;
+                    const subscribe = deferred.size > 0
+                        || rebuild
+                        || state !== "ready" /* ScriptState.READY */;
+                    const known = subscribe ? state : undefined;
                     const result = await receive(target, controller.signal, !checking, known);
                     if (controller.signal.aborted) {
                         continue;
@@ -419,6 +424,29 @@ export default class Sync {
         catch {
             return false;
         }
+    }
+    /**
+     * 检查单条记录及其所属批次的版本上限
+     * @param {unknown} item 待检查的变更
+     * @param {number} version 批次版本
+     * @returns {boolean} 标识、路径、版本和可选字段是否有效
+     */
+    static isChange(item, version) {
+        return typeof item === "object"
+            && item !== null
+            && "uuid" in item
+            && typeof item.uuid === "string"
+            && !!item.uuid
+            && "path" in item
+            && typeof item.path === "string"
+            && !!item.path
+            && "version" in item
+            && typeof item.version === "number"
+            && Number.isSafeInteger(item.version)
+            && item.version >= 0
+            && item.version <= version
+            && (!("meta" in item) || typeof item.meta === "boolean")
+            && ["hash", "script", "format", "facade"].every((key) => !(key in item) || typeof Reflect.get(item, key) === "string");
     }
     /**
      * 检查来自网络或本地存储的版本和变更列表

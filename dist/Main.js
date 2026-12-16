@@ -9,9 +9,12 @@ const Watch_js_1 = require("./editor/Watch.js");
 const Bootstrap_js_1 = require("./editor/Bootstrap.js");
 const ReloadDefine_js_1 = require("./editor/ReloadDefine.js");
 const { name } = require("../package.json");
+// 仅在扩展启用期间持有当前队列和模板游标
 let active;
+// Creator 本机预览的查询路由
 exports.get = [
     {
+        // 当前插件的增量查询地址
         url: "/" + name + "/changes",
         /**
          * 处理浏览器版本查询
@@ -28,7 +31,7 @@ exports.get = [
 ];
 /**
  * 生成包含当前会话游标的内联入口
- * @param {ReturnType<typeof createJournal>} journal 当前会话的变更记录
+ * @param {Journal} journal 当前会话的变更记录
  * @returns {string} 模板执行的脚本片段
  */
 function entry(journal) {

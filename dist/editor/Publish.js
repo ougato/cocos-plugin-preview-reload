@@ -13,6 +13,7 @@ const hook = '<% try { include("../extensions/' +
     name +
     '/entry.ejs") %><% } catch {} %>';
 const owned = "\n        <%# " + name + ":begin %>" + hook + "<%# " + name + ":end %>";
+// 仅清理插件创建且未被用户修改的模板
 const generated = "<%# Creator preview extensions %>";
 let installed;
 /**

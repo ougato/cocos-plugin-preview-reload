@@ -59,12 +59,15 @@ class Script {
         if (typeof AbortSignal !== "undefined" && signal instanceof AbortSignal) {
             options.signal = signal;
         }
-        const [code, map, original] = await Promise.all([
+        const [code, mapText, original] = await Promise.all([
             fs.readFile(target, options),
-            fs.readFile(target + ".map", options).then(JSON.parse),
+            fs.readFile(target + ".map", options),
             fs.readFile(source, options),
         ]);
-        if (!code.startsWith("System.register(")) {
+        const map = JSON.parse(mapText);
+        if (!code.startsWith("System.register(")
+            || !Script.isMap(map)
+            || !Array.isArray(map.sourcesContent)) {
             return;
         }
         // 3.8.7 擦除纯类型命名空间后只留下空注册体，没有任何源码映射
@@ -73,8 +76,9 @@ class Script {
             /\.ts$/i.test(source) &&
             map.version === 3 &&
             map.mappings === "" &&
-            map.sources?.length === 0 &&
-            map.sourcesContent?.length === 0 &&
+            Array.isArray(map.sources) &&
+            map.sources.length === 0 &&
+            map.sourcesContent.length === 0 &&
             /_cclegacy\._RF\.push\([^)\r\n]*\);\s*_cclegacy\._RF\.pop\(\);/.test(code);
         if (empty) {
             const [chunk, mapping] = await Promise.all([fs.stat(target), fs.stat(target + ".map")]);
@@ -82,18 +86,21 @@ class Script {
                 return;
             }
         }
-        else if (!map.sourcesContent?.some((text) => {
-            if (typeof text !== "string") {
-                return false;
+        else {
+            const matchesSource = (text) => {
+                if (typeof text !== "string") {
+                    return false;
+                }
+                // CommonJS 的源映射是由 Creator 生成的包装模块，只有标记区内是业务源文件
+                const content = record.type === "commonjs"
+                    ? text.match(/\/\/ #region ORIGINAL CODE([\s\S]*?)\/\/ #endregion ORIGINAL CODE/)?.[1]
+                    : text;
+                return (content?.trim() === original.trim() ||
+                    (record.type === "commonjs" && content?.replace(/^ /gm, "").trim() === original.trim()));
+            };
+            if (!map.sourcesContent.some(matchesSource)) {
+                return;
             }
-            // CommonJS 的源映射是由 Creator 生成的包装模块，只有标记区内是业务源文件
-            const content = record.type === "commonjs"
-                ? text.match(/\/\/ #region ORIGINAL CODE([\s\S]*?)\/\/ #endregion ORIGINAL CODE/)?.[1]
-                : text;
-            return (content?.trim() === original.trim() ||
-                (record.type === "commonjs" && content?.replace(/^ /gm, "").trim() === original.trim()));
-        })) {
-            return;
         }
         const after = await fs.stat(source);
         if (before.mtimeMs !== after.mtimeMs || before.size !== after.size) {

@@ -60,8 +60,12 @@ export var WebDefine;
     WebDefine.SCRIPT = /\.[cm]?[jt]s$/i;
     // 本机脚本编译块路径
     WebDefine.CHUNK = /^\/scripting\/x\/chunks\/[\da-f]{2}\/[\da-f]{40}\.js$/;
+    // 音频文件扩展名
+    WebDefine.AUDIO = /\.(wav|ogg|mp3|m4a|aac|flac)$/i;
     // 跳过的引擎内部字段
-    WebDefine.INTERNAL = new Set(["node", "__prefab", "_name", "_objFlags", "_id", "__editorExtras__"]);
+    WebDefine.INTERNAL = new Set([
+        "node", "__prefab", "_name", "_objFlags", "_id", "__editorExtras__",
+    ]);
     // 节点属性映射
     WebDefine.NODE_FIELDS = {
         // 节点名

@@ -7,7 +7,7 @@ export default class Media {
      * @param {Engine} cc 预览引擎
      * @param {Change} change 本次资源变更
      * @param {Valid} current 任务是否仍为最新
-     * @returns {Promise<boolean>} 处理完成后返回是否成功，异步读取失败时拒绝
+     * @returns {Promise<boolean>} 完成后返回是否已同步缓存资源，读取或解析失败时拒绝
      */
     static async media(cc, change, current) {
         if (change.meta || !current()) {
@@ -16,7 +16,9 @@ export default class Media {
         const { uuid, path, hash } = change;
         const cache = cc.assetManager.assets;
         const asset = cache.get(uuid);
-        const valid = () => current() && cache.get(uuid) === asset && cc.isValid(asset, true);
+        const valid = () => current()
+            && cache.get(uuid) === asset
+            && cc.isValid(asset, true);
         if (!asset || !valid()) {
             return false;
         }
@@ -40,14 +42,17 @@ export default class Media {
             return false;
         }
         const data = JSON.parse(new TextDecoder().decode(bytes));
+        if (!PatchAssets.isRecord(data)) {
+            return false;
+        }
         if (text) {
-            if (data?.__type__ !== "cc.TextAsset" || typeof data.text !== "string") {
+            if (data.__type__ !== "cc.TextAsset" || typeof data.text !== "string") {
                 return false;
             }
             asset.text = data.text;
             return asset.text === data.text;
         }
-        if (data?.__type__ !== "cc.JsonAsset" || !Object.hasOwn(data, "json")) {
+        if (data.__type__ !== "cc.JsonAsset" || !Object.hasOwn(data, "json")) {
             return false;
         }
         const old = asset.json;

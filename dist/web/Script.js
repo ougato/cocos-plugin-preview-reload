@@ -5,7 +5,7 @@ export default class Script {
      * 校验类结构并替换相同签名的原型方法
      * @param {Change} change 本次资源变更
      * @param {Valid} current 任务是否仍为最新
-     * @returns {Promise<boolean>} 处理完成后返回是否成功，异步读取失败时拒绝
+     * @returns {Promise<boolean>} 完成后返回是否已替换原型方法，脚本读取或解析异常时拒绝
      */
     static async updateScript(change, current) {
         if (!change.script
@@ -130,7 +130,9 @@ export default class Script {
                 return null;
             }
             const raw = item[3];
-            if (/['"]/.test(raw) || raw.includes("/*") || raw.includes("//")) {
+            if (/['"]/.test(raw)
+                || raw.includes("/*")
+                || raw.includes("//")) {
                 return null;
             }
             const names = raw.matchAll(/[A-Za-z_$][\w$]*/g);

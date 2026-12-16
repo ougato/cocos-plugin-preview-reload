@@ -18,6 +18,8 @@ export var WebDefine;
     WebDefine.MAX_START_BACKOFF_MS = 4000;
     // 启动请求超时，单位毫秒
     WebDefine.START_TIMEOUT_MS = 4000;
+    // 合并连续脚本保存的静默时间，单位毫秒
+    WebDefine.SCRIPT_QUIET_MS = 600;
     // 脚本请求超时，单位毫秒
     WebDefine.SCRIPT_TIMEOUT_MS = 5000;
     // 资源请求超时，单位毫秒
@@ -54,6 +56,8 @@ export var WebDefine;
     WebDefine.VERIFY_CONCURRENCY = 3;
     // 支持的图片扩展名
     WebDefine.IMAGES = new Set([".png", ".webp", ".jpg", ".jpeg", ".bmp"]);
+    // 需要等待编译的脚本资源
+    WebDefine.SCRIPT = /\.[cm]?[jt]s$/i;
     // 本机脚本编译块路径
     WebDefine.CHUNK = /^\/scripting\/x\/chunks\/[\da-f]{2}\/[\da-f]{40}\.js$/;
     // 跳过的引擎内部字段

@@ -47,6 +47,8 @@ var ReloadDefine;
     ReloadDefine.RECHECK_MS = 2000;
     // 脚本和元数据静默期，单位毫秒
     ReloadDefine.SCRIPT_QUIET_MS = 90;
+    // Windows 快速编译期间避开索引替换的初始等待，单位毫秒
+    ReloadDefine.INDEX_SETTLE_MS = 500;
     // 文件时间戳容差，单位毫秒
     ReloadDefine.MTIME_EPSILON_MS = 0.001;
     // 内联入口等待浏览器接管的超时，单位毫秒

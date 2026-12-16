@@ -103,9 +103,10 @@ function limiter() {
  * @param {MessageBus} message 编辑器消息接口
  * @param {(changes: Change[], reset: boolean) => void} publish 变更发布方法
  * @param {string} root 工程根目录
+ * @param {(state: ScriptState) => void} notify 通知预览端编译状态变化
  * @returns {() => void} 停止监听并取消任务的回调
  */
-function watch(message, publish, root = Editor.Project.path) {
+function watch(message, publish, root = Editor.Project.path, notify) {
     const started = Date.now();
     const listeners = new Map();
     const pending = new Map();
@@ -127,6 +128,28 @@ function watch(message, publish, root = Editor.Project.path) {
     let compileTimer;
     let releaseTimer;
     let disposed = false;
+    let indexing = 0;
+    /**
+     * 文件写入、编译和产物校验均结束后才允许页面重建
+     */
+    function updateState() {
+        if (disposed || !notify) {
+            return;
+        }
+        if (compilingUntil > Date.now()
+            || indexing
+            || files.busy
+            || queries.busy
+            || (reset && !waitingScripts.size && !failures.size)) {
+            return notify("busy" /* ScriptState.BUSY */);
+        }
+        for (const job of running.values()) {
+            if (ReloadDefine_js_1.ReloadDefine.SCRIPT.test(job.data.path)) {
+                return notify("busy" /* ScriptState.BUSY */);
+            }
+        }
+        notify(waitingScripts.size ? "failed" /* ScriptState.FAILED */ : "ready" /* ScriptState.READY */);
+    }
     /**
      * 在静默期或最长等待时间到达后处理变更
      * @param {number} delay 等待时间，单位毫秒
@@ -151,6 +174,7 @@ function watch(message, publish, root = Editor.Project.path) {
      */
     function invalidate() {
         reset = true;
+        updateState();
         schedule();
     }
     // 只有文件监听漏报或队列容量不足时，才用一次 assets 刷新补齐无法枚举的变更
@@ -193,6 +217,7 @@ function watch(message, publish, root = Editor.Project.path) {
             const job = { data: data, controller: readController() };
             running.set(uuid, job);
             pending.set(uuid, job);
+            updateState();
             schedule();
         }, ReloadDefine_js_1.ReloadDefine.RECHECK_MS);
         rechecks.set(uuid, timer);
@@ -358,6 +383,7 @@ function watch(message, publish, root = Editor.Project.path) {
             })
                 .finally(() => {
                 processing.delete(job);
+                updateState();
                 if (reset && !processing.size) {
                     resume();
                 }
@@ -372,6 +398,7 @@ function watch(message, publish, root = Editor.Project.path) {
         }
         if (!processing.size
             && reset
+            && !indexing
             && !waitingScripts.size
             && !failures.size) {
             reset = false;
@@ -380,12 +407,14 @@ function watch(message, publish, root = Editor.Project.path) {
             releaseTimer = undefined;
             verified.clear();
             publish([], true);
+            updateState();
         }
     }
     /**
      * 有待处理资源时恢复调度
      */
     function resume() {
+        updateState();
         if (reset || pending.size) {
             schedule();
         }
@@ -444,6 +473,7 @@ function watch(message, publish, root = Editor.Project.path) {
         const job = { data: data, controller: readController() };
         running.set(uuid, job);
         pending.set(uuid, job);
+        updateState();
         schedule(meta || ReloadDefine_js_1.ReloadDefine.SCRIPT.test(path) ? ReloadDefine_js_1.ReloadDefine.SCRIPT_QUIET_MS : ReloadDefine_js_1.ReloadDefine.QUIET_MS);
     }
     /**
@@ -534,7 +564,7 @@ function watch(message, publish, root = Editor.Project.path) {
         listeners.set(name, callback);
     }
     const queries = (0, Requests_js_1.requests)(message, resume, overflow);
-    const files = (0, Files_js_1.watchFiles)(root, refresh, overflow, resume);
+    const files = (0, Files_js_1.watchFiles)(root, refresh, overflow, resume, updateState);
     /**
      * 取消待处理任务并释放当前监听
      */
@@ -571,12 +601,16 @@ function watch(message, publish, root = Editor.Project.path) {
         listen("programming:compile-start", () => {
             if (compilingUntil <= Date.now()) {
                 compilingUntil = Date.now() + ReloadDefine_js_1.ReloadDefine.COMPILE_TIMEOUT_MS;
+                clearTimeout(compileTimer);
+                compileTimer = setTimeout(resume, ReloadDefine_js_1.ReloadDefine.COMPILE_TIMEOUT_MS);
+                updateState();
             }
         });
         listen("programming:pack-build-end", () => {
             compilingUntil = 0;
             clearTimeout(compileTimer);
             if (deferred.size) {
+                indexing++;
                 Script_js_1.default.indexed(root, [...deferred.values()]).then((changes) => {
                     for (const change of changes) {
                         if (deferred.get(change.uuid) === change) {
@@ -587,6 +621,9 @@ function watch(message, publish, root = Editor.Project.path) {
                     }
                 }, () => {
                     // 编译索引写入中，保留记录等下一轮编译结束再查
+                }).finally(() => {
+                    indexing--;
+                    resume();
                 });
             }
             for (const { uuid, path } of [...waitingScripts.values()]) {

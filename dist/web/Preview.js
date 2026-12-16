@@ -63,7 +63,7 @@ class Preview {
                 report("浏览器未提供可写的会话存储");
             }
         }
-        this._ready = this.engine(() => ticket === this._generation && !this._isStopped).catch((error) => {
+        this._ready = this.engine(() => ticket === this._generation && !this._isStopped, pending?.incomplete === true).catch((error) => {
             report(String(error));
             return undefined;
         });
@@ -124,6 +124,7 @@ class Preview {
         void confirm();
         this._connection = Sync.synchronize({
             cursor: cursor,
+            isFocused: () => !document.hidden && document.hasFocus(),
             receive: this.receive.bind(this),
             apply: this.apply.bind(this),
             reload: this.reload.bind(this),
@@ -139,6 +140,7 @@ class Preview {
             },
         });
         window.addEventListener("online", this._resume);
+        window.addEventListener("focus", this._resume);
         document.addEventListener("visibilitychange", this._resume);
     }
     /**
@@ -152,13 +154,17 @@ class Preview {
      * @param {Cursor} cursor 已确认的版本游标
      * @param {AbortSignal} signal 取消信号
      * @param {boolean} wait 是否等待新版本
+     * @param {ScriptState} state 等待刷新的页面已知的编译状态
      * @returns {Promise<unknown>} 响应就绪后返回更新批次，卸载时为空，连接异常时拒绝
      */
-    async receive(cursor, signal, wait = true) {
+    async receive(cursor, signal, wait = true, state) {
         const { epoch, version } = cursor;
         const url = new URL("/preview-reload/changes", location.href);
         url.searchParams.set("epoch", epoch);
         url.searchParams.set("since", String(version));
+        if (state) {
+            url.searchParams.set("scriptState", state);
+        }
         if (!wait) {
             url.searchParams.set("wait", "0");
         }
@@ -178,9 +184,10 @@ class Preview {
     /**
      * 等待当前页面的引擎和首个场景就绪
      * @param {Valid} alive 当前连接是否仍有效
+     * @param {boolean} incomplete 是否缺失刷新前的变更记录
      * @returns {Promise<Engine | undefined>} 场景就绪后返回引擎，会话失效或超时时为空
      */
-    async engine(alive) {
+    async engine(alive, incomplete) {
         let cc;
         for (let i = 0; alive() && i < WebDefine.ENGINE_ATTEMPTS; i++) {
             if (!cc
@@ -191,7 +198,7 @@ class Preview {
                 if (!alive()) {
                     return;
                 }
-                this._restoreDuration = Audio.observeDuration(cc, this._audioChanges);
+                this._restoreDuration = Audio.observeDuration(cc, this._audioChanges, incomplete);
                 this._cleanup = PatchAssets.prepare(cc);
             }
             if (cc?.director.getScene()) {
@@ -218,7 +225,7 @@ class Preview {
         if (/\.(scene|prefab)$/i.test(change.path)) {
             return Patch.patch(cc, change, current);
         }
-        if (/\.[cm]?[jt]s$/i.test(change.path)) {
+        if (WebDefine.SCRIPT.test(change.path)) {
             const { default: Script } = await import("./Script.js");
             return Script.updateScript(change, current);
         }
@@ -227,7 +234,7 @@ class Preview {
     }
     /**
      * 保留待验证记录并请求整页刷新
-     * @param {Cursor} target 更新目标
+     * @param {ReloadTarget} target 更新目标
      * @param {string} reason 刷新原因
      * @param {Change[]} changes 资源变更集合
      * @param {boolean} uninstall 是否因扩展卸载触发
@@ -267,6 +274,7 @@ class Preview {
         this._cleanup?.();
         this._restoreDuration?.();
         window.removeEventListener("online", this._resume);
+        window.removeEventListener("focus", this._resume);
         document.removeEventListener("visibilitychange", this._resume);
     }
     /**

@@ -53,7 +53,7 @@ function load() {
         const stop = (0, Watch_js_1.watch)(Editor.Message, (changes, reset) => {
             journal.publish(changes, reset);
             Reflect.set(process, key, journal.version);
-        });
+        }, Editor.Project.path, journal.setScriptState);
         active = { journal: journal, stop: stop, key: key };
     }
     catch (error) {

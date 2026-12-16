@@ -17,7 +17,24 @@ class Script {
     static async compiled(root, change, signal, cache) {
         const directory = path.join(root, "temp/programming/packer-driver/targets/preview");
         const source = path.join(root, change.path);
-        const [{ modules, imports }, before] = await Promise.all([Script.index(directory, cache), fs.stat(source)]);
+        const before = await fs.stat(source);
+        const age = Date.now() - before.mtimeMs;
+        // Creator 在 Windows 上通过改名替换索引，刚保存时避免打开仍待替换的旧文件
+        if (process.platform === "win32"
+            && cache.started !== undefined
+            && before.mtimeMs >= cache.started
+            && age >= 0
+            && age < ReloadDefine_js_1.ReloadDefine.INDEX_SETTLE_MS) {
+            return;
+        }
+        if (age >= 0 && age < ReloadDefine_js_1.ReloadDefine.RECHECK_MS) {
+            const index = await fs.stat(path.join(directory, "main-record.json"));
+            if (index.mtimeMs < before.mtimeMs) {
+                return;
+            }
+        }
+        signal.throwIfAborted();
+        const { modules, imports } = await Script.index(directory, cache);
         let url = (0, url_1.pathToFileURL)(source).href;
         if (!modules[url]) {
             // Windows 临时工程可能使用长路径或 8.3 短路径

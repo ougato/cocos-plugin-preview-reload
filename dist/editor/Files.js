@@ -11,9 +11,10 @@ const ReloadDefine_js_1 = require("./ReloadDefine.js");
  * @param {(file: string, event: DiskEvent) => void} fallback 缺失广播时的补偿方法
  * @param {() => void} invalidate 标记基线失效的方法
  * @param {() => void} settled 队列清空时的回调
+ * @param {() => void} onScript 脚本落盘时阻止预览提前刷新
  * @returns {FileWatch} 文件监听控制接口
  */
-function watchFiles(root, fallback, invalidate, settled) {
+function watchFiles(root, fallback, invalidate, settled, onScript) {
     const started = Date.now();
     const changes = new Map();
     const recent = new Map();
@@ -113,6 +114,9 @@ function watchFiles(root, fallback, invalidate, settled) {
         const early = change.source && !change.meta && !change.renamed && ReloadDefine_js_1.ReloadDefine.IN_PLACE.test(file);
         change.timer = setTimeout(() => confirm(file, change), early ? ReloadDefine_js_1.ReloadDefine.FIRST_SAMPLE_MS : ReloadDefine_js_1.ReloadDefine.FALLBACK_MS);
         changes.set(file, change);
+        if (ReloadDefine_js_1.ReloadDefine.SCRIPT.test(file)) {
+            onScript?.();
+        }
     }
     /**
      * 启动文件监听并在中断时重新连接

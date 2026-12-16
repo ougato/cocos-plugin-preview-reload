@@ -33,6 +33,13 @@ export default class Sync {
     static synchronize(options) {
         const { cursor, receive, apply, reload, warn, confirmed, dispose } = options;
         const pending = new Map();
+        const deferred = new Map();
+        let rebuild = false;
+        let incomplete = false;
+        let quietUntil = 0;
+        let timerId;
+        let probe = false;
+        let state = "ready" /* ScriptState.READY */;
         let target = { ...cursor };
         let uncertain = false;
         let committed = cursor.version;
@@ -69,6 +76,8 @@ export default class Sync {
                 return;
             }
             stopped = true;
+            clearTimeout(timerId);
+            deferred.clear();
             request?.abort();
             wake?.();
             pending.clear();
@@ -79,14 +88,53 @@ export default class Sync {
          * @param {string} reason 刷新原因
          */
         function restart(reason) {
-            const changes = Array.from(pending.values());
-            if (reload(target, reason, changes)) {
+            if (!reset && state !== "ready" /* ScriptState.READY */) {
+                rebuild = true;
+                for (const item of pending.values()) {
+                    deferred.set(item.uuid, item);
+                }
+                pending.clear();
+                return;
+            }
+            const changes = [...deferred.values(), ...pending.values()];
+            if (reload(reset || incomplete ? { ...target, incomplete: true } : target, reason, changes)) {
                 return stop();
             }
             // 同一故障不能反复导航，仍须监听后续有效版本，下一次从完整页面恢复
             pending.clear();
+            deferred.clear();
+            rebuild = false;
+            incomplete = false;
             reset = false;
             uncertain = true;
+        }
+        /**
+         * 判断页面能否安全重建，失焦时只保留待刷新记录
+         * @returns {boolean} 是否已满足刷新条件
+         */
+        function eligible() {
+            return !stopped
+                && !busy
+                && !pending.size
+                && (rebuild || deferred.size > 0)
+                && state === "ready" /* ScriptState.READY */
+                && options.isFocused();
+        }
+        /**
+         * 复用唯一的轮询连接核对最新游标，避免慢响应覆盖新结果
+         */
+        function schedule() {
+            clearTimeout(timerId);
+            if (!eligible() || probe) {
+                return;
+            }
+            timerId = setTimeout(() => {
+                if (eligible()) {
+                    probe = true;
+                    request?.abort();
+                    wake?.();
+                }
+            }, Math.max(0, quietUntil - performance.now()));
         }
         /**
          * 逐条提交仍有效的资源变更
@@ -104,7 +152,9 @@ export default class Sync {
                     }
                     const next = pending.values().next().value;
                     if (!next) {
-                        if (target.version !== committed) {
+                        if (!rebuild
+                            && !deferred.size
+                            && target.version !== committed) {
                             committed = target.version;
                             confirmed(target);
                         }
@@ -134,7 +184,12 @@ export default class Sync {
                                 || pending.get(next.uuid) !== next) {
                                 break;
                             }
-                            if (expired || attempt === 2) {
+                            if (expired || attempt + 1 === WebDefine.UPDATE_ATTEMPTS) {
+                                if (WebDefine.SCRIPT.test(next.path)) {
+                                    deferred.set(next.uuid, next);
+                                    pending.delete(next.uuid);
+                                    break;
+                                }
                                 return restart(next.path + " " + (error instanceof Error ? error.message : String(error)));
                             }
                             await new Promise((resolve) => setTimeout(resolve, WebDefine.UPDATE_BACKOFF_MS * (attempt + 1)));
@@ -146,7 +201,10 @@ export default class Sync {
                     if (!current()) {
                         continue;
                     }
-                    if (!applied) {
+                    if (!applied && WebDefine.SCRIPT.test(next.path)) {
+                        deferred.set(next.uuid, next);
+                    }
+                    else if (!applied) {
                         return restart(next.path + " 需要重新初始化");
                     }
                     pending.delete(next.uuid);
@@ -159,6 +217,7 @@ export default class Sync {
             }
             finally {
                 busy = false;
+                schedule();
             }
         }
         /**
@@ -172,6 +231,46 @@ export default class Sync {
                 throw new Error("版本响应格式异常");
             }
             const { epoch, version } = result;
+            const status = "scriptState" in result ? result.scriptState : "ready" /* ScriptState.READY */;
+            if (status !== "ready" /* ScriptState.READY */
+                && status !== "busy" /* ScriptState.BUSY */
+                && status !== "failed" /* ScriptState.FAILED */) {
+                throw new Error("编译状态异常");
+            }
+            state = status;
+            if (result.reset
+                && epoch === target.epoch
+                && version > target.version
+                && (!options.isFocused() || state !== "ready" /* ScriptState.READY */)) {
+                rebuild = true;
+            }
+            if (rebuild
+                && epoch === target.epoch
+                && version >= target.version) {
+                if (version > target.version) {
+                    quietUntil = performance.now() + WebDefine.SCRIPT_QUIET_MS;
+                }
+                pending.clear();
+                if (result.reset) {
+                    incomplete = true;
+                    deferred.clear();
+                }
+                else if (Sync.isPending(result)) {
+                    // 整页重建前保留音频标识及最新摘要，不再向不完整的场景应用补丁
+                    for (const item of result.changes) {
+                        if (item.version <= target.version) {
+                            continue;
+                        }
+                        if (deferred.size >= WebDefine.MAX_PENDING && !deferred.has(item.uuid)) {
+                            incomplete = true;
+                            deferred.delete(deferred.keys().next().value ?? "");
+                        }
+                        deferred.set(item.uuid, item);
+                    }
+                }
+                target = { epoch: epoch, version: version };
+                return;
+            }
             if (result.reset
                 || epoch !== target.epoch
                 || version < target.version) {
@@ -190,13 +289,24 @@ export default class Sync {
             for (const change of changes) {
                 if (reset
                     || change.version <= target.version
-                    || change.version > version
-                    || pending.size >= WebDefine.MAX_PENDING) {
+                    || change.version > version) {
                     reset = true;
                     break;
                 }
+                const previous = pending.get(change.uuid) ?? deferred.get(change.uuid);
+                if (!previous && pending.size + deferred.size >= WebDefine.MAX_PENDING) {
+                    rebuild = true;
+                    incomplete = true;
+                    pending.clear();
+                    deferred.clear();
+                    break;
+                }
+                if (WebDefine.SCRIPT.test(change.path)) {
+                    quietUntil = performance.now() + WebDefine.SCRIPT_QUIET_MS;
+                }
+                deferred.delete(change.uuid);
                 // 同一资源尚未提交的元数据变化不能被普通保存覆盖
-                pending.set(change.uuid, pending.get(change.uuid)?.meta ? { ...change, meta: true } : change);
+                pending.set(change.uuid, previous?.meta ? { ...change, meta: true } : change);
             }
             target = { epoch: epoch, version: version };
             void drain();
@@ -210,7 +320,13 @@ export default class Sync {
                 const controller = (request = new AbortController());
                 const timeout = setTimeout(() => controller.abort(), WebDefine.POLL_TIMEOUT_MS);
                 try {
-                    const result = await receive(target, controller.signal);
+                    const checking = probe;
+                    const before = target;
+                    const known = deferred.size || rebuild || state !== "ready" /* ScriptState.READY */ ? state : undefined;
+                    const result = await receive(target, controller.signal, !checking, known);
+                    if (controller.signal.aborted) {
+                        continue;
+                    }
                     if (stopped) {
                         return;
                     }
@@ -221,18 +337,28 @@ export default class Sync {
                     }
                     accept(result);
                     failures = 0;
+                    probe = false;
+                    if (checking
+                        && target.version === before.version
+                        && eligible()
+                        && performance.now() >= quietUntil) {
+                        const first = deferred.values().next().value;
+                        restart(first ? first.path + " 需要重新初始化" : "版本记录已失效");
+                    }
+                    schedule();
                 }
                 catch (error) {
                     if (stopped) {
                         return;
                     }
+                    if (controller.signal.aborted) {
+                        continue;
+                    }
                     if (failures++ === 0) {
                         warn(error instanceof Error ? error.message : String(error));
                     }
-                    if (!controller.signal.aborted) {
-                        const exponent = Math.min(WebDefine.MAX_EXPONENT, failures - 1);
-                        await wait(Math.min(WebDefine.MAX_BACKOFF_MS, WebDefine.BACKOFF_MS * 2 ** exponent));
-                    }
+                    const exponent = Math.min(WebDefine.MAX_EXPONENT, failures - 1);
+                    await wait(Math.min(WebDefine.MAX_BACKOFF_MS, WebDefine.BACKOFF_MS * 2 ** exponent));
                 }
                 finally {
                     clearTimeout(timeout);
@@ -247,6 +373,8 @@ export default class Sync {
              * 中止旧请求并从当前游标恢复
              */
             reconnect() {
+                probe = eligible() && performance.now() >= quietUntil;
+                schedule();
                 request?.abort();
                 wake?.();
             },

@@ -49,11 +49,27 @@ function local(req) {
  */
 function createJournal() {
     const epoch = (0, crypto_1.randomBytes)(16).toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.+)$/, "$1-$2-$3-$4-$5");
-    const waiters = new Set();
+    const waiters = new Map();
+    let scriptState = "ready" /* ScriptState.READY */;
     const latest = new Map();
     let version = 0;
     let floor = 0;
     let closed = false;
+    /**
+     * 状态变化只通知订阅编译进度的页面，不占用资源版本号
+     * @param {ScriptState} state 最新编译状态
+     */
+    function setScriptState(state) {
+        if (scriptState === state) {
+            return;
+        }
+        scriptState = state;
+        for (const [finish, subscribed] of waiters) {
+            if (subscribed) {
+                finish();
+            }
+        }
+    }
     /**
      * 记录最新变更并唤醒所有等待者
      * @param {Change[]} changes 资源变更集合
@@ -90,7 +106,7 @@ function createJournal() {
                 }
             }
         }
-        for (const finish of waiters) {
+        for (const finish of waiters.keys()) {
             finish();
         }
     }
@@ -132,9 +148,15 @@ function createJournal() {
                 version: version,
                 changes: changes,
                 reset: reset,
+                scriptState: scriptState,
             });
         };
+        const known = params.get("scriptState");
+        const subscribed = known === "ready" /* ScriptState.READY */
+            || known === "busy" /* ScriptState.BUSY */
+            || known === "failed" /* ScriptState.FAILED */;
         if (base !== epoch
+            || (subscribed && known !== scriptState)
             || since !== version
             || params.get("wait") === "0") {
             return respond();
@@ -158,7 +180,7 @@ function createJournal() {
             cancel();
             respond();
         }
-        waiters.add(finish);
+        waiters.set(finish, subscribed);
         res.once("close", cancel);
     }
     /**
@@ -166,7 +188,7 @@ function createJournal() {
      */
     function close() {
         closed = true;
-        for (const finish of waiters) {
+        for (const finish of waiters.keys()) {
             finish();
         }
         latest.clear();
@@ -182,6 +204,7 @@ function createJournal() {
         },
         handle: handle,
         publish: publish,
+        setScriptState: setScriptState,
         close: close,
     };
 }

@@ -96,7 +96,32 @@ class Preview {
                 clearTimeout(this._startupTimer);
             }
         });
-        this.checkReload(pending, original, signal).catch((error) => report("刷新后未能确认最新内容 " + (error instanceof Error ? error.message : String(error))));
+        // 新保存可能先于校验请求返回。串行复核已提交版本，未应用的内容交给同步队列
+        let checking = false;
+        const confirm = async () => {
+            if (checking || !pending || !original || signal.aborted) {
+                return;
+            }
+            checking = true;
+            const version = cursor.version;
+            try {
+                if (await this.checkReload(pending, original, signal)) {
+                    pending = null;
+                }
+            }
+            catch (error) {
+                if (!signal.aborted && version === cursor.version) {
+                    report("刷新后未能确认最新内容 " + (error instanceof Error ? error.message : String(error)));
+                }
+            }
+            finally {
+                checking = false;
+                if (cursor.version !== version) {
+                    void confirm();
+                }
+            }
+        };
+        void confirm();
         this._connection = Sync.synchronize({
             cursor: cursor,
             receive: this.receive.bind(this),
@@ -110,6 +135,7 @@ class Preview {
              */
             confirmed(target) {
                 Object.assign(cursor, target);
+                void confirm();
             },
         });
         window.addEventListener("online", this._resume);
@@ -125,13 +151,17 @@ class Preview {
      * 从编辑器获取指定游标之后的更新
      * @param {Cursor} cursor 已确认的版本游标
      * @param {AbortSignal} signal 取消信号
+     * @param {boolean} wait 是否等待新版本
      * @returns {Promise<unknown>} 响应就绪后返回更新批次，卸载时为空，连接异常时拒绝
      */
-    async receive(cursor, signal) {
+    async receive(cursor, signal, wait = true) {
         const { epoch, version } = cursor;
         const url = new URL("/preview-reload/changes", location.href);
         url.searchParams.set("epoch", epoch);
         url.searchParams.set("since", String(version));
+        if (!wait) {
+            url.searchParams.set("wait", "0");
+        }
         const response = await fetch(url, {
             cache: "no-store",
             signal: signal,
@@ -249,25 +279,34 @@ class Preview {
     }
     /**
      * 验证上次刷新时保存的游标，只移除当前会话读取的那条记录
-     * @param {PendingReload | null} pending 待验证的刷新记录
-     * @param {string | null} original 存储中的原始内容
+     * @param {PendingReload} pending 待验证的刷新记录
+     * @param {string} original 存储中的原始内容
      * @param {AbortSignal} signal 当前页面会话的取消信号
-     * @returns {Promise<void>} 校验结束或会话取消后完成，读取或版本校验失败时拒绝
+     * @returns {Promise<boolean>} 是否已完成当前版本核验
      */
     async checkReload(pending, original, signal) {
-        if (!pending || !original) {
-            return;
-        }
         const sessionReady = this._ready;
         const { default: Verify } = await import("./Verify.js");
         const cc = await sessionReady;
         if (signal.aborted) {
-            return;
+            return false;
         }
+        if (pending.epoch === cursor.epoch && pending.version < cursor.version) {
+            const latest = await this.receive(pending, signal, false);
+            pending = Verify.merge(pending, latest, cursor.version);
+            if (pending.version > cursor.version) {
+                return false;
+            }
+        }
+        const version = cursor.version;
         await Verify.verify(cc, cursor, pending);
-        if (!signal.aborted && this._storage?.getItem(key + ":pending") === original) {
+        if (signal.aborted || version !== cursor.version) {
+            return false;
+        }
+        if (this._storage?.getItem(key + ":pending") === original) {
             this._storage.removeItem(key + ":pending");
         }
+        return true;
     }
 }
 const preview = new Preview();

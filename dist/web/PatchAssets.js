@@ -330,6 +330,7 @@ export default class PatchAssets {
                 manager.loadAny(missing, (err) => (err ? reject(err) : resolve()));
             });
         }
+        const dependencies = new Map();
         for (let i = 0; i < ids.length; ++i) {
             const value = manager.assets.get(ids[i]);
             if (!value
@@ -337,6 +338,7 @@ export default class PatchAssets {
                 || !cc.isValid(value, true)) {
                 return null;
             }
+            dependencies.set(ids[i], value);
             details.uuidObjList[i][details.uuidPropList[i]] = value;
         }
         // 用 Prefab 的公开加载钩子展开场景中的嵌套预制体，不启动第二套场景生命周期
@@ -348,7 +350,7 @@ export default class PatchAssets {
         else if (!scene) {
             asset.onLoaded();
         }
-        return { node: scene ? asset.scene : asset.data, ids: ids, globals: globals, asset: asset };
+        return { node: scene ? asset.scene : asset.data, ids: ids, dependencies: dependencies, globals: globals, asset: asset };
     }
     /**
      * 校验引用计数并准备延后提交的依赖调整

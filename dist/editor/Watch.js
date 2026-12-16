@@ -114,7 +114,8 @@ function watch(message, publish, root = Editor.Project.path) {
     const deferred = new Map();
     const waitingScripts = new Map();
     const verified = new Map();
-    const failures = new Set();
+    const failures = new Map();
+    const rechecks = new Map();
     let timer;
     let deadline = 0;
     let settleAt = 0;
@@ -138,8 +139,8 @@ function watch(message, publish, root = Editor.Project.path) {
         if (!deadline) {
             deadline = now + ReloadDefine_js_1.ReloadDefine.MAX_BURST_MS;
         }
-        const target = reset ? now + Math.max(delay, ReloadDefine_js_1.ReloadDefine.RESET_MS) : Math.min(now + delay, deadline);
-        settleAt = Math.max(settleAt, target);
+        const target = now + (reset ? Math.max(delay, ReloadDefine_js_1.ReloadDefine.RESET_MS) : delay);
+        settleAt = Math.min(deadline, Math.max(settleAt, target));
         if (!timer) {
             timer = setTimeout(flush, settleAt - now);
         }
@@ -161,6 +162,42 @@ function watch(message, publish, root = Editor.Project.path) {
         invalidate();
     }
     /**
+     * 新通知或删除使上一次延迟复查失效
+     * @param {string} uuid 资源唯一标识
+     */
+    function cancelRecheck(uuid) {
+        clearTimeout(rechecks.get(uuid));
+        rechecks.delete(uuid);
+    }
+    /**
+     * 补偿编译结束早于失败登记或导入结果延迟落盘的情况，每次保存只补查一次
+     * @param {Change} data 仍未确认的资源
+     */
+    function recheck(data) {
+        const { uuid } = data;
+        if (rechecks.has(uuid)) {
+            cancelRecheck(uuid);
+            return;
+        }
+        if (rechecks.size >= ReloadDefine_js_1.ReloadDefine.MAX_PENDING) {
+            return;
+        }
+        const timer = setTimeout(() => {
+            if (disposed || rechecks.get(uuid) !== timer) {
+                return;
+            }
+            if (running.has(uuid) || running.size >= ReloadDefine_js_1.ReloadDefine.MAX_PENDING) {
+                cancelRecheck(uuid);
+                return invalidate();
+            }
+            const job = { data: data, controller: readController() };
+            running.set(uuid, job);
+            pending.set(uuid, job);
+            schedule();
+        }, ReloadDefine_js_1.ReloadDefine.RECHECK_MS);
+        rechecks.set(uuid, timer);
+    }
+    /**
      * 记录导入失败并按资源类型安排补偿
      * @param {Job} job 本轮校验任务
      * @param {unknown} error 失败原因
@@ -169,6 +206,7 @@ function watch(message, publish, root = Editor.Project.path) {
         const { data } = job;
         if (ReloadDefine_js_1.ReloadDefine.SCRIPT.test(data.path)) {
             waitingScripts.set(data.uuid, data);
+            recheck(data);
             if (waitingScripts.size > ReloadDefine_js_1.ReloadDefine.MAX_PENDING) {
                 waitingScripts.delete(waitingScripts.keys().next().value ?? "");
             }
@@ -176,9 +214,12 @@ function watch(message, publish, root = Editor.Project.path) {
         else if (error instanceof RangeError) {
             invalidate();
         }
-        else if (!failures.has(data.path)) {
-            failures.add(data.path);
+        else if (failures.get(data.uuid) !== data.path) {
+            failures.set(data.uuid, data.path);
             refresh(data.path);
+        }
+        else {
+            recheck(data);
         }
         console.warn("[preview-reload]", error instanceof Error ? error.message : String(error));
     }
@@ -213,6 +254,7 @@ function watch(message, publish, root = Editor.Project.path) {
                 return;
             }
             if (skipped) {
+                cancelRecheck(job.data.uuid);
                 deferred.set(job.data.uuid, job.data);
                 if (deferred.size > ReloadDefine_js_1.ReloadDefine.MAX_PENDING) {
                     deferred.delete(deferred.keys().next().value ?? "");
@@ -233,7 +275,9 @@ function watch(message, publish, root = Editor.Project.path) {
         if (job.result.sourceStamp) {
             files.remember(change.path, job.result.sourceStamp);
         }
-        failures.delete(change.path);
+        failures.delete(change.uuid);
+        waitingScripts.delete(change.uuid);
+        cancelRecheck(change.uuid);
         if (previous.get(change.uuid) === signature && !(change.meta && change.script)) {
             return;
         }
@@ -374,6 +418,7 @@ function watch(message, publish, root = Editor.Project.path) {
         if (/\.d\.ts$/i.test(path)) {
             return;
         }
+        cancelRecheck(uuid);
         deferred.delete(uuid);
         waitingScripts.delete(uuid);
         if (verified.delete(uuid)) {
@@ -438,17 +483,13 @@ function watch(message, publish, root = Editor.Project.path) {
             || (data !== undefined && !isInfo(data))) {
             return invalidate();
         }
-        const info = typeof id === "string" ? data : id;
         const uuid = typeof id === "string" ? id : id.uuid;
         if (!uuid) {
             return invalidate();
         }
-        const path = running.get(uuid)?.data.path ||
-            waitingScripts.get(uuid)?.path ||
-            info?.url?.slice("db://".length);
-        if (path) {
-            failures.delete(path);
-        }
+        failures.delete(uuid);
+        cancelRecheck(uuid);
+        previous.delete(uuid);
         deferred.delete(uuid);
         waitingScripts.delete(uuid);
         verified.delete(uuid);
@@ -467,8 +508,12 @@ function watch(message, publish, root = Editor.Project.path) {
         // Creator 失焦时外部文件可能一直未导入。仅刷新缺失通知的单个资源
         queries.query("refresh:" + url, ["asset-db", "refresh-asset", url], () => {
             queries.query(url, ["asset-db", "query-asset-info", url], (info) => {
-                if (!info) {
-                    failures.delete(file);
+                if (!info || isInfo(info)) {
+                    for (const [uuid, path] of failures) {
+                        if (path === file && (!isInfo(info) || uuid !== info.uuid)) {
+                            failures.delete(uuid);
+                        }
+                    }
                 }
                 if (isInfo(info)) {
                     add(info.uuid, info, event);
@@ -504,6 +549,9 @@ function watch(message, publish, root = Editor.Project.path) {
             job.controller.abort();
         }
         running.clear();
+        for (const uuid of rechecks.keys()) {
+            cancelRecheck(uuid);
+        }
         deferred.clear();
         waitingScripts.clear();
         verified.clear();

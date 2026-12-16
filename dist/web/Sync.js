@@ -195,7 +195,8 @@ export default class Sync {
                     reset = true;
                     break;
                 }
-                pending.set(change.uuid, change);
+                // 同一资源尚未提交的元数据变化不能被普通保存覆盖
+                pending.set(change.uuid, pending.get(change.uuid)?.meta ? { ...change, meta: true } : change);
             }
             target = { epoch: epoch, version: version };
             void drain();

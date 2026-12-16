@@ -1,6 +1,31 @@
 import { WebDefine } from "./WebDefine.js";
 import PatchAssets from "./PatchAssets.js";
+import Sync from "./Sync.js";
 export default class Verify {
+    /**
+     * 保留导航期间未被再次保存的资源，同一标识只验证最新版本
+     * @param {PendingReload} pending 上一页面请求刷新的记录
+     * @param {unknown} latest 重载期间新增的变更
+     * @param {number} version 新页面已经确认的版本
+     * @returns {PendingReload} 合并后的待核验内容
+     */
+    static merge(pending, latest, version) {
+        if (!Sync.isPending(latest)
+            || !("reset" in latest)
+            || latest.reset !== false
+            || latest.epoch !== pending.epoch
+            || latest.version < version
+            || !latest.changes.some((item) => item.version === latest.version)) {
+            throw new Error("刷新期间的变更记录不完整");
+        }
+        const changes = new Map();
+        for (const item of [...pending.changes, ...latest.changes]) {
+            if (item.version >= (changes.get(item.uuid)?.version ?? 0)) {
+                changes.set(item.uuid, item);
+            }
+        }
+        return { epoch: latest.epoch, version: latest.version, changes: [...changes.values()] };
+    }
     /**
      * 确认刷新后的脚本和资源版本
      * @param {Engine | undefined} cc 预览引擎
@@ -13,10 +38,10 @@ export default class Verify {
             throw new Error("预览场景没有启动");
         }
         const engine = cc;
-        if (pending.epoch !== cursor.epoch || pending.version < cursor.version) {
+        if (pending.epoch !== cursor.epoch) {
             return;
         }
-        if (pending.version > cursor.version) {
+        if (pending.version !== cursor.version) {
             throw new Error("页面模板版本落后，等待同步");
         }
         const queue = pending.changes.filter((change) => !!change.hash);

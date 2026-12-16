@@ -70,6 +70,11 @@ function createJournal() {
         }
         else {
             for (const change of changes) {
+                // 离线期间元数据通知被后续普通保存取代时，旧游标仍须重建
+                const replaced = latest.get(change.uuid);
+                if (replaced?.meta) {
+                    floor = Math.max(floor, replaced.version);
+                }
                 latest.delete(change.uuid);
                 latest.set(change.uuid, {
                     ...change,
@@ -81,7 +86,7 @@ function createJournal() {
                         continue;
                     }
                     latest.delete(first.uuid);
-                    floor = first.version;
+                    floor = Math.max(floor, first.version);
                 }
             }
         }

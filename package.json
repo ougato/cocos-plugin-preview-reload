@@ -1,7 +1,7 @@
 {
   "name": "preview-reload",
   "title": "热重载",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "license": "MIT",
   "package_version": 2,
   "editor": ">=3.8.0 <3.9.0",

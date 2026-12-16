@@ -67,8 +67,20 @@ var ReloadDefine;
     ReloadDefine.CHUNK = /^\.\/chunks\/[\da-f]{2}\/[\da-f]{40}\.js$/i;
     // 资源标识格式
     ReloadDefine.UUID = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
-    // 仅识别 1.0.6 未被修改的生成文件，入口忽略进程与会话标识
+    // 校验整组浏览器文件的生成记录
+    ReloadDefine.GENERATION_FILE = ".generated.sha256";
+    // 引入整组摘要前的已知生成文件，入口忽略进程与会话标识
     ReloadDefine.GENERATED_HASHES = {
+        // 旧版场景更新
+        "Patch.js": "4669f38ce7310ae10cd1fa5caceb9dedd7fd3fa7ee88faa2a18ccc7a82b7d18c",
+        // 旧版资源加载
+        "PatchAssets.js": "c0248f187d3add92911330f28ebd1dba30a88364ec8d090e5c9c688efd17e004",
+        // 旧版预览入口
+        "Preview.js": "bf6609738fe3cbacc7e49d1d374a600f12052e27a1d29d0df6471baaced028c6",
+        // 旧版同步队列
+        "Sync.js": "68545c266705945fdee39d6914ca39f45a608a94a10809a86346c58e8007da1e",
+        // 旧版刷新校验
+        "Verify.js": "9a802cb132446dbabb25894c9f6530dc6269e500b61519f5dfc46bec3c972b0a",
         // 音频时长校正
         "audio.mjs": "83e390d2c2697c16cfdb5a67dcbe154c84f19810f5b02404a122f6f4258d2a4a",
         // 模板入口

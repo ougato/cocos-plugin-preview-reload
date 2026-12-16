@@ -117,6 +117,12 @@ export default class Patch {
                 && !plan.length)) {
             return false;
         }
+        // 等待另一份模板或收集实例时，缓存可能已释放或换成同 UUID 的新对象
+        for (const [id, dependency] of next.dependencies) {
+            if (manager.assets.get(id) !== dependency || dependency.isDefault || !cc.isValid(dependency, true)) {
+                return false;
+            }
+        }
         // 读阶段异常可重试。开始写入后任何异常都必须整体恢复，不能拿写了一半的模板当新基线
         try {
             balance();
@@ -570,6 +576,9 @@ export default class Patch {
             if (!target) {
                 return false;
             }
+            if (cc.Button === component.constructor) {
+                return false;
+            }
             if (cc.dragonBones?.ArmatureDisplay === component.constructor) {
                 if (!target || !Patch.playback(cc, fresh, target, keys, plan)) {
                     return false;
@@ -639,16 +648,35 @@ export default class Patch {
         return true;
     }
     /**
+     * 原生按钮仅允许整棵子树增删，保留其他节点和业务监听的生命周期
+     * @param {Engine} cc 预览引擎
+     * @param {RuntimeObject} component 按钮候选组件
+     * @param {boolean} removing 是否正在移除运行中的实例
+     * @returns {boolean} 是否可独立重建
+     */
+    static button(cc, component, removing) {
+        if (!cc.Button || component.constructor !== cc.Button) {
+            return false;
+        }
+        const node = component.node;
+        return !!node
+            && (!component.target || component.target === node)
+            && component.clickEvents?.length === 0
+            && (!removing || (localIds.has(component) && node.hasEventListener?.("click") === false));
+    }
+    /**
      * 检查子树是否仅含可重建的视觉组件
      * @param {Engine} cc 预览引擎
      * @param {RuntimeObject} node 节点对象
+     * @param {boolean} removing 是否正在移除运行中的实例
      * @returns {boolean} 子树是否仅含可重建的视觉组件
      */
-    static decoration(cc, node) {
+    static decoration(cc, node, removing = false) {
         return (!PatchAssets.prefabInfo(node)?.instance &&
-            node.components.every((component) => Patch.effect(cc, component) ||
+            node.components.every((component) => Patch.button(cc, component, removing) ||
+                Patch.effect(cc, component) ||
                 (Patch.visual(cc, component) && !(cc.Widget && component instanceof cc.Widget && component.target))) &&
-            node.children.every((child) => Patch.decoration(cc, child)));
+            node.children.every((child) => Patch.decoration(cc, child, removing)));
     }
     /**
      * 将新实例映射回模板内的稳定标识
@@ -724,7 +752,7 @@ export default class Patch {
             if (!replacement) {
                 if (!target
                     || !Patch.decoration(cc, child)
-                    || !Patch.decoration(cc, target)) {
+                    || !Patch.decoration(cc, target, true)) {
                     return false;
                 }
                 plan.push(() => {

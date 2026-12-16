@@ -29,6 +29,15 @@ function checksum(file, body) {
     return (0, crypto_1.createHash)("sha256").update(text).digest("hex");
 }
 /**
+ * 按文件名与原始内容核对整组产物，防止将改动过的文件视为旧版本
+ * @param {Map<string, string>} files 不含摘要本身的生成文件
+ * @returns {string} 整组文件的摘要
+ */
+function generation(files) {
+    const entries = [...files].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+    return (0, crypto_1.createHash)("sha256").update(JSON.stringify(entries)).digest("hex");
+}
+/**
  * 查询路径自身，仅允许目标不存在
  * @param {string} file 待检查路径
  * @returns {fs.Stats | undefined} 路径属性或空值
@@ -127,7 +136,9 @@ function install(script) {
         files.set(file, fs.readFileSync(path.join(source, file), "utf8"));
     }
     const obsolete = [];
-    if (fs.existsSync(directory)) {
+    const record = ReloadDefine_js_1.ReloadDefine.GENERATION_FILE;
+    const existing = new Map();
+    if (statPath(directory)) {
         if (!fs.lstatSync(directory).isDirectory()) {
             throw new Error("生成目录不能是链接");
         }
@@ -137,7 +148,18 @@ function install(script) {
             if (!ordinary(location)) {
                 throw new Error("生成路径冲突 " + file);
             }
-            const body = fs.readFileSync(location, "utf8");
+            existing.set(file, fs.readFileSync(location, "utf8"));
+        }
+        const digest = existing.get(record);
+        existing.delete(record);
+        if (digest !== undefined) {
+            if (!managedFiles || digest !== generation(existing)) {
+                throw new Error("生成目录已被修改，请备份后移出 " + directory + " 并重载扩展");
+            }
+            obsolete.push(path.join(directory, record));
+        }
+        for (const [file, body] of existing) {
+            const location = path.join(directory, file);
             if (managedFiles
                 && (file === ".gitignore"
                     || files.get(file) === body)) {
@@ -146,7 +168,8 @@ function install(script) {
             const previous = file === "entry.ejs.tmp" ? "entry.ejs" : file;
             const hash = checksum(previous, body);
             if (managedFiles
-                && (ReloadDefine_js_1.ReloadDefine.GENERATED_HASHES[previous] === hash
+                && ((digest !== undefined && (file === "entry.ejs" || /^[A-Z]\w*\.js$/.test(file)))
+                    || ReloadDefine_js_1.ReloadDefine.GENERATED_HASHES[previous] === hash
                     || (file === "entry.ejs"
                         && checksum(file, entryBody) === hash))) {
                 obsolete.push(location);
@@ -161,6 +184,7 @@ function install(script) {
     });
     files.set(".gitignore", signature);
     files.set("entry.ejs", entryBody);
+    files.set(record, generation(files));
     installed = { directory: directory, template: template, addition: addition, files: files };
     try {
         for (const location of obsolete) {

@@ -64,15 +64,19 @@
 
 ## 安装步骤
 
-- 在已使用 Git 的 Creator 项目根目录执行
+在 Git 项目根目录执行对应版本的命令
+
+- Creator 3.8
 
     ```sh
     git submodule add -b master https://github.com/ougato/cocos-plugin-preview-reload.git extensions/preview-reload
     ```
 
-    > **安装完成后，重启 Cocos Creator 界面**
+> **安装完成后，重启 Cocos Creator 界面**
 
 ## 版本管理
+
+### Creator 3.8
 
 - 更新到最新稳定版
 
@@ -80,14 +84,14 @@
     git submodule update --remote -- extensions/preview-reload
     ```
 
-- 切换到指定版本，例如 `v1.0.7`
+- 切换到指定版本，将 `TAG` 替换为版本标签
 
     ```sh
     git -C extensions/preview-reload fetch --tags
-    git -C extensions/preview-reload switch --detach v1.0.7
+    git -C extensions/preview-reload switch --detach TAG
     ```
 
-- 提交子模块指针后，团队成员拉取项目并执行以下命令同步插件
+- 拉取项目后，同步团队锁定的版本
 
     ```sh
     git submodule update --init -- extensions/preview-reload
